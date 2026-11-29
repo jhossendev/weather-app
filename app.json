@@ -25,6 +25,12 @@
     "plugins": [
       "expo-router",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Weather to check your current location for local farm weather."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#eaf3fb",

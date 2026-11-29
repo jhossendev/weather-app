@@ -68,7 +68,7 @@ export default function RootLayout() {
           <Stack.Screen
             name="index"
             options={{
-              title: "Lebutala Weather",
+              title: "Weather",
             }}
           />
         </Stack>

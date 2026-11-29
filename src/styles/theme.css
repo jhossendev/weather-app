@@ -1,0 +1,50 @@
+/* Atmospheric weather theme tokens for beUI Native & Uniwind. */
+@layer theme {
+  :root {
+    @variant light {
+      --color-background: #f8fafd;
+      --color-surface: #eef3f9;
+      --color-foreground: #0f172a;
+      --color-muted: #526075;
+      --color-border: rgba(15, 23, 42, 0.08);
+      --color-border-strong: rgba(15, 23, 42, 0.16);
+      --color-primary: #0284c7;
+      --color-on-primary: #ffffff;
+      --color-destructive: #dc2626;
+      --color-success: #059669;
+      --color-warning: #d97706;
+    }
+  }
+
+  :root {
+    @variant dark {
+      --color-background: #0d1117;
+      --color-surface: #161c26;
+      --color-foreground: #f1f5f9;
+      --color-muted: #94a3b8;
+      --color-border: rgba(241, 245, 249, 0.08);
+      --color-border-strong: rgba(241, 245, 249, 0.16);
+      --color-primary: #38bdf8;
+      --color-on-primary: #082f49;
+      --color-destructive: #f87171;
+      --color-success: #34d399;
+      --color-warning: #fbbf24;
+    }
+  }
+
+  :root {
+    @variant android {
+      --font-sans: PlusJakartaSans_400Regular;
+      --font-mono: JetBrainsMono_500Medium;
+      --font-display: PlusJakartaSans_700Bold;
+    }
+  }
+
+  :root {
+    @variant ios {
+      --font-sans: PlusJakartaSans_400Regular;
+      --font-mono: JetBrainsMono_500Medium;
+      --font-display: PlusJakartaSans_700Bold;
+    }
+  }
+}

@@ -45,11 +45,13 @@ import {
   type LocationMode,
   type SavedPreferences,
   type WeatherLocation,
+  describeLocationRef,
   detectCurrentLocation,
   hasLocationPermissionGranted,
   loadPreferences,
   savePreferences,
 } from "@/services/location";
+import { logger } from "@/services/logger";
 import {
   type AgricultureWeatherReport,
   compassDirection,
@@ -179,6 +181,10 @@ export default function WeatherHomeScreen() {
           err instanceof Error
             ? err.message
             : "Could not load weather right now. Please try again.";
+        logger.error("weather_fetch_failed", err, {
+          ...describeLocationRef(location),
+          mode,
+        });
         setError(message);
         if (mode === "refresh") {
           setRefreshButtonState("error");
@@ -280,6 +286,10 @@ export default function WeatherHomeScreen() {
           err instanceof Error
             ? err.message
             : "Could not load weather right now. Please try again.";
+        logger.error("weather_fetch_failed", err, {
+          ...describeLocationRef(activeLocation),
+          mode: "location_change",
+        });
         setError(message);
       } finally {
         if (!cancelled && abortRef.current === controller) {

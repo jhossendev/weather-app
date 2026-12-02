@@ -4,6 +4,7 @@ import {
   LocationProfile,
   LocationScope,
 } from "expo-location/next";
+import { logger } from "@/services/logger";
 
 export type WeatherLocation = {
   id: string;
@@ -37,6 +38,19 @@ export const DEFAULT_PREFERRED_LOCATION: WeatherLocation = {
 
 const STORAGE_KEY = "weather.preferences.v1";
 
+/**
+ * Current-location ids embed GPS coordinates, so they never reach logs.
+ */
+export function describeLocationRef(location: WeatherLocation): {
+  locationId: string;
+  locationSource: WeatherLocation["source"];
+} {
+  return {
+    locationId: location.source === "current" ? "current" : location.id,
+    locationSource: location.source,
+  };
+}
+
 export const DEFAULT_PREFERENCES: SavedPreferences = {
   mode: "preferred",
   preferred: DEFAULT_PREFERRED_LOCATION,
@@ -61,7 +75,8 @@ export async function loadPreferences(): Promise<SavedPreferences> {
       useFahrenheit: Boolean(parsed.useFahrenheit),
       useMph: Boolean(parsed.useMph),
     };
-  } catch {
+  } catch (error) {
+    logger.error("preferences_load_failed", error, { storageKey: STORAGE_KEY });
     return DEFAULT_PREFERENCES;
   }
 }
@@ -69,8 +84,13 @@ export async function loadPreferences(): Promise<SavedPreferences> {
 export async function savePreferences(prefs: SavedPreferences): Promise<void> {
   try {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Non-fatal persistence failure
+  } catch (error) {
+    logger.error("preferences_save_failed", error, {
+      storageKey: STORAGE_KEY,
+      mode: prefs.mode,
+      preferredLocationId: prefs.preferred.id,
+      hasCurrentLocation: prefs.lastCurrent != null,
+    });
   }
 }
 
@@ -104,7 +124,14 @@ async function reverseGeocodeFallback(
       signal: controller.signal,
       headers: { "User-Agent": "WeatherFarmApp/1.0" },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      logger.error("reverse_geocode_failed", new Error("nominatim_http_error"), {
+        provider: "nominatim",
+        httpStatus: res.status,
+        httpStatusText: res.statusText,
+      });
+      return null;
+    }
     const data = (await res.json()) as {
       name?: string;
       address?: Record<string, string | undefined>;
@@ -126,7 +153,8 @@ async function reverseGeocodeFallback(
       subtitle: subtitle || "Current GPS area",
       country: country || "",
     };
-  } catch {
+  } catch (error) {
+    logger.error("reverse_geocode_failed", error, { provider: "nominatim" });
     return null;
   } finally {
     clearTimeout(timer);
@@ -155,12 +183,18 @@ async function resolvePlaceName(
         };
       }
     }
-  } catch {
-    // Devices without Play Services or platform geocoder fall through to Nominatim
+  } catch (error) {
+    // Devices without Play Services use the Nominatim fallback
+    logger.error("reverse_geocode_failed", error, { provider: "expo_location" });
   }
 
   const osm = await reverseGeocodeFallback(latitude, longitude);
   if (osm) return osm;
+
+  logger.error("reverse_geocode_failed", new Error("no_place_name_resolved"), {
+    provider: "none",
+    outcome: "coordinate_label",
+  });
 
   return {
     name: "Current Location",
@@ -181,7 +215,8 @@ export async function hasLocationPermissionGranted(): Promise<boolean> {
   try {
     const perm = await LocationNext.getForegroundPermissions();
     return perm.granted || perm.scope !== LocationScope.NOT_GRANTED;
-  } catch {
+  } catch (error) {
+    logger.error("location_permission_check_failed", error);
     return false;
   }
 }
@@ -190,6 +225,10 @@ export async function detectCurrentLocation(): Promise<DetectLocationResult> {
   try {
     const perm = await LocationNext.requestForegroundPermissions();
     if (!perm.granted && perm.scope === LocationScope.NOT_GRANTED) {
+      logger.info("location_detect_failed", {
+        reason: "permission_denied",
+        scope: perm.scope,
+      });
       return {
         ok: false,
         reason: "permission_denied",
@@ -203,9 +242,16 @@ export async function detectCurrentLocation(): Promise<DetectLocationResult> {
       maxCachedAge: 300,
       timeout: 6,
       profile: LocationProfile.DEFAULT,
-    }).catch(() => null);
+    }).catch((error) => {
+      logger.error("location_position_failed", error, { attempt: "fresh_fix" });
+      return null;
+    });
 
     if (!position && !enabled) {
+      logger.info("location_detect_failed", {
+        reason: "services_disabled",
+        hasPosition: position != null,
+      });
       return {
         ok: false,
         reason: "services_disabled",
@@ -219,10 +265,17 @@ export async function detectCurrentLocation(): Promise<DetectLocationResult> {
         maxCachedAge: 60 * 60 * 12,
         timeout: 0,
         profile: LocationProfile.DEFAULT,
-      }).catch(() => null);
+      }).catch((error) => {
+        logger.error("location_position_failed", error, { attempt: "cached_fix" });
+        return null;
+      });
     }
 
     if (!position) {
+      logger.info("location_detect_failed", {
+        reason: "unavailable",
+        servicesEnabled: enabled,
+      });
       return {
         ok: false,
         reason: "unavailable",
@@ -246,7 +299,8 @@ export async function detectCurrentLocation(): Promise<DetectLocationResult> {
         source: "current",
       },
     };
-  } catch {
+  } catch (error) {
+    logger.error("location_detect_failed", error, { reason: "unexpected_error" });
     return {
       ok: false,
       reason: "unavailable",
@@ -267,7 +321,15 @@ export async function searchPreferredLocations(
     "&count=6&language=en&format=json";
 
   const response = await fetch(url, { signal });
-  if (!response.ok) return [];
+  if (!response.ok) {
+    logger.error("location_search_failed", new Error("geocoding_http_error"), {
+      provider: "open_meteo_geocoding",
+      httpStatus: response.status,
+      httpStatusText: response.statusText,
+      queryLength: trimmed.length,
+    });
+    return [];
+  }
 
   const data = (await response.json()) as {
     results?: {

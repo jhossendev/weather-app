@@ -25,6 +25,7 @@ import {
   distanceKm,
   searchPreferredLocations,
 } from "@/services/location";
+import { logger } from "@/services/logger";
 import { type } from "@/theme/typography";
 
 export type LocationModalView = "location" | "search" | "units" | null;
@@ -87,8 +88,14 @@ export function LocationModal({
       try {
         const found = await searchPreferredLocations(trimmed, controller.signal);
         setResults(found);
-      } catch {
-        if (!controller.signal.aborted) setResults([]);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          logger.error("location_search_failed", error, {
+            provider: "open_meteo_geocoding",
+            queryLength: trimmed.length,
+          });
+          setResults([]);
+        }
       } finally {
         if (!controller.signal.aborted) setSearching(false);
       }

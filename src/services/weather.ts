@@ -1,4 +1,8 @@
-import type { WeatherLocation } from "@/services/location";
+import {
+  type WeatherLocation,
+  describeLocationRef,
+} from "@/services/location";
+import { logger } from "@/services/logger";
 
 export type WeatherConditionMeta = {
   label: string;
@@ -434,21 +438,60 @@ function buildAgricultureOutlook(
   };
 }
 
+type RequestLogContext = {
+  operation: string;
+  locationId: string;
+  locationSource: string;
+};
+
 async function fetchJsonWithTimeout<T>(
   url: string,
+  context: RequestLogContext,
   signal?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
   const onParentAbort = () => controller.abort();
   signal?.addEventListener("abort", onParentAbort);
+  const startedAt = Date.now();
 
   try {
-    const response = await fetch(url, { signal: controller.signal });
+    let response: Response;
+    try {
+      response = await fetch(url, { signal: controller.signal });
+    } catch (error) {
+      if (!signal?.aborted) {
+        logger.error("weather_api_request_failed", error, {
+          ...context,
+          outcome: controller.signal.aborted ? "timeout" : "network_error",
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      throw error;
+    }
+
     if (!response.ok) {
+      logger.error("weather_api_request_failed", new Error("http_error"), {
+        ...context,
+        outcome: "http_error",
+        httpStatus: response.status,
+        httpStatusText: response.statusText,
+        durationMs: Date.now() - startedAt,
+      });
       throw new Error("Weather service is temporarily unavailable.");
     }
-    return (await response.json()) as T;
+
+    try {
+      return (await response.json()) as T;
+    } catch (error) {
+      logger.error("weather_api_request_failed", error, {
+        ...context,
+        outcome: "invalid_json",
+        httpStatus: response.status,
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener("abort", onParentAbort);
@@ -459,6 +502,11 @@ export async function fetchAgricultureWeather(
   location: WeatherLocation,
   signal?: AbortSignal,
 ): Promise<AgricultureWeatherReport> {
+  const startedAt = Date.now();
+  const logContext: RequestLogContext = {
+    operation: "fetch_agriculture_weather",
+    ...describeLocationRef(location),
+  };
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${location.latitude}` +
     `&longitude=${location.longitude}` +
@@ -467,13 +515,19 @@ export async function fetchAgricultureWeather(
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_hours,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,et0_fao_evapotranspiration,sunshine_duration" +
     "&timezone=auto&forecast_days=7";
 
-  const forecast = await fetchJsonWithTimeout<any>(url, signal);
+  const forecast = await fetchJsonWithTimeout<any>(url, logContext, signal);
 
   const current = forecast?.current;
   const hourly = forecast?.hourly;
   const daily = forecast?.daily;
 
   if (!current || !hourly?.time || !daily?.time) {
+    logger.error("weather_payload_invalid", new Error("missing_forecast_sections"), {
+      ...logContext,
+      hasCurrentSection: current != null,
+      hourlyRows: Array.isArray(hourly?.time) ? hourly.time.length : 0,
+      dailyRows: Array.isArray(daily?.time) ? daily.time.length : 0,
+    });
     throw new Error(`Could not load weather details for ${location.name}.`);
   }
 
@@ -583,6 +637,15 @@ export async function fetchAgricultureWeather(
     next24Hours,
     dailyList[0],
   );
+
+  logger.info("weather_report_loaded", {
+    ...logContext,
+    observedAt: current.time,
+    hourlyRows: next24Hours.length,
+    dailyRows: dailyList.length,
+    harvestLevel: agriculture.harvest.level,
+    durationMs: Date.now() - startedAt,
+  });
 
   return {
     location,
